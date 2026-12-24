@@ -243,7 +243,7 @@ def evaluate_seed(
             s_entry["vg_repaired"] = rep_stats.get("num_repaired", 0)
             seed_res["splits"][sname] = s_entry
         else:
-            zo = [r for r in rows if not r.get("overlap_any", False)]
+            zo = [r for r in rows if bool(r.get("zero_overlap"))]
             iv_zo = [r for r in zo if set(r["intents"]).issubset(allowed_i)]
             k2 = [r for r in iv_zo if len(set(r["intents"])) == 2]
             k3 = [r for r in iv_zo if len(set(r["intents"])) == 3]

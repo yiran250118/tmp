@@ -258,7 +258,7 @@ def run_stop_penalty_pareto(
     schema: Dict[str, Any],
     device: torch.device,
     supports_ltk: bool,
-    betas: Sequence[float] = (0.0, -2.0, -4.0, -6.0, -8.0, -10.0, -12.0, -14.0),
+    betas: Sequence[float] = (0.0, -2.0, -4.0, -6.0, -8.0, -10.0),
 ) -> Dict[str, Any]:
     """Batched intent-array decoding with closing-bracket bias beta across ID & OOD splits."""
     pad_id, eos_id = tokenizer.pad_token_id, tokenizer.eos_token_id
@@ -301,7 +301,7 @@ def run_stop_penalty_pareto(
                 kw: Dict[str, Any] = dict(
                     input_ids=in_ids,
                     attention_mask=attn,
-                    max_new_tokens=64,
+                    max_new_tokens=36,
                     do_sample=False,
                     temperature=None,
                     top_p=None,
@@ -636,7 +636,7 @@ def compute_blendsnips_stop_debiased_poe(
 
     _, eval_splits, schema = load_benchmark_splits(REPO_ROOT / "datasets", "mixsnips")
     b_rows = eval_splits["blendx_ood"][0]
-    zo_rows = [r for r in b_rows if not r.get("overlap_any", False)]
+    zo_rows = [r for r in b_rows if bool(r.get("zero_overlap"))]
 
     vd_dir = OUT_DIR / "mixsnips_0x_vd_crf_s42"
     vg_dir = Path("/content/drive/MyDrive/thesis_work/a100_final_backups/acl_ablations_a100/mixsnips_0x_slots_first_vg")
@@ -881,7 +881,7 @@ def run_causal_k_prior_intervention(
     test_rows = eval_splits["test"][0]
     b_rows = eval_splits["blendx_ood"][0]
     allowed_i = set(schema["intents"])
-    iv_zo = [r for r in b_rows if (not r.get("overlap_any", False)) and set(r["intents"]).issubset(allowed_i)]
+    iv_zo = [r for r in b_rows if bool(r.get("zero_overlap")) and set(r["intents"]).issubset(allowed_i)]
     k2_rows = [r for r in iv_zo if len(set(r["intents"])) == 2]
     k3_rows = [r for r in iv_zo if len(set(r["intents"])) == 3]
     intents_vocab = sorted(schema["intents"])
@@ -1032,7 +1032,7 @@ def main() -> None:
     # ---------------- Load MixATIS data & frozen View G ----------------
     train_atis, splits_atis, schema_atis = load_benchmark_splits(REPO_ROOT / "datasets", "mixatis")
     allowed_atis = set(schema_atis["intents"])
-    iv_zo_atis = [r for r in splits_atis["blendx_ood"][0] if (not r.get("overlap_any", False)) and set(r["intents"]).issubset(allowed_atis)]
+    iv_zo_atis = [r for r in splits_atis["blendx_ood"][0] if bool(r.get("zero_overlap")) and set(r["intents"]).issubset(allowed_atis)]
     vg_atis_dir = Path("/content/drive/MyDrive/thesis_work/a100_final_backups/acl_ablations_a100/mixatis_0x_slots_first_vg")
 
     # Part 1a + 1b + Part 2 (MixATIS)
@@ -1126,7 +1126,7 @@ def main() -> None:
     if "part1a_delta_stop_snips" not in results or "part2_count_head_snips" not in results:
         print("\n=== Loading Frozen Llama MixSNIPS View G ===", flush=True)
         train_snips, splits_snips, schema_snips = load_benchmark_splits(REPO_ROOT / "datasets", "mixsnips")
-        zo_snips = [r for r in splits_snips["blendx_ood"][0] if not r.get("overlap_any", False)]
+        zo_snips = [r for r in splits_snips["blendx_ood"][0] if bool(r.get("zero_overlap"))]
         vg_snips_dir = Path("/content/drive/MyDrive/thesis_work/a100_final_backups/acl_ablations_a100/mixsnips_0x_slots_first_vg")
         vg_snips_cache = json.loads(
             Path("/content/drive/MyDrive/thesis_work/a100_final_backups/simple_crf_a100/llama31_mixsnips_0x_crf_s42_vg_preds.json")
