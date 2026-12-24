@@ -118,7 +118,7 @@ def evaluate_seed(
     seed_res: Dict[str, Any] = {"seed": seed, "splits": {}}
     for sname in ("dev", "test", "unseen_2clause", "blendx_ood"):
         rows, intent_only = eval_splits[sname]
-        vd_preds, _ = predict_view_d(peft_m, heads_d, tokenizer, rows, schema, device=device, adapter_name="view_d", batch_size=32)
+        vd_preds = predict_view_d(peft_m, heads_d, tokenizer, schema, rows, device=device, batch_size=32, adapter_name="view_d")
         if vg_cache_s42 is not None and sname in vg_cache_s42:
             vg_preds = vg_cache_s42[sname]
             rep_stats = {"num_repaired": 0}
@@ -161,9 +161,8 @@ def evaluate_seed(
             if intent_only or sorted(ds) == sorted(gs):
                 s_poe = ds; s_moe = ds
             else:
-                em = np.asarray(vd_preds[uid]["slot_emissions"], dtype=np.float64)
-                d_sd = score_view_d_slots(em, ds, len(r["tokens"]), type_to_idx, crf=heads_d.crf)
-                d_sg = score_view_d_slots(em, gs, len(r["tokens"]), type_to_idx, crf=heads_d.crf)
+                d_sd = score_view_d_slots(vd_preds[uid], ds, type_to_idx, crf=heads_d.crf)
+                d_sg = score_view_d_slots(vd_preds[uid], gs, type_to_idx, crf=heads_d.crf)
                 g_sd = float(tf_out[slot_q_idx[(uid, "D")]][0])
                 g_sg = float(tf_out[slot_q_idx[(uid, "G")]][0])
                 s_poe = ds if (d_sd + g_sd >= d_sg + g_sg) else gs
@@ -174,8 +173,8 @@ def evaluate_seed(
                 i_poe = di; i_moe = di
             else:
                 il = np.asarray(vd_preds[uid]["intent_logits"], dtype=np.float64)
-                d_id = score_view_d_intents(il, di, intent_to_idx)
-                d_ig = score_view_d_intents(il, gi, intent_to_idx)
+                d_id = score_view_d_intents(il, intent_to_idx, di)
+                d_ig = score_view_d_intents(il, intent_to_idx, gi)
                 g_id = 0.5 * (float(tf_out[int_q_idx[(uid, "D", "D")]][1]) + float(tf_out[int_q_idx[(uid, "G", "D")]][1]))
                 g_ig = 0.5 * (float(tf_out[int_q_idx[(uid, "D", "G")]][1]) + float(tf_out[int_q_idx[(uid, "G", "G")]][1]))
                 i_poe = di if (d_id + g_id >= d_ig + g_ig) else gi

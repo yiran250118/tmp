@@ -650,13 +650,13 @@ def compute_blendsnips_stop_debiased_poe(
     peft_m.load_adapter(str(vg_dir / "lora_g"), adapter_name="view_g", is_trainable=False)
     peft_m = peft_m.to(device).eval(); heads_d.eval()
 
-    vd_preds, _ = predict_view_d(peft_m, heads_d, tokenizer, zo_rows, schema, device=device, adapter_name="view_d", batch_size=32)
+    vd_preds = predict_view_d(peft_m, heads_d, tokenizer, schema, zo_rows, device=device, batch_size=32, adapter_name="view_d")
 
     peft_m.set_adapter("view_g")
     _ensure_prefix_tables(tokenizer)
     id_bytes = tokenizer._comppoe_id_bytes
-    stop_tids = torch.tensor([tid for tid, b in enumerate(id_bytes) if b.startswith(b"]")], dtype=torch.long, device=device)
-    cont_tids = torch.tensor([tid for tid, b in enumerate(id_bytes) if b.startswith(b",")], dtype=torch.long, device=device)
+    stop_tids = torch.tensor([tid for tid, b in enumerate(id_bytes) if b.startswith(b'"]')], dtype=torch.long, device=device)
+    cont_tids = torch.tensor([tid for tid, b in enumerate(id_bytes) if b.startswith(b'","')], dtype=torch.long, device=device)
     bm = peft_m.get_base_model()
 
     def stop_gate_logp(tokens: Sequence[str], slots: Sequence[Any], intents: Sequence[str]) -> float:
@@ -665,7 +665,7 @@ def compute_blendsnips_stop_debiased_poe(
         s_ints = sorted(set(intents))
         tot = 0.0
         for t in range(1, len(s_ints) + 1):
-            pref = pstr + spref + ",".join(json.dumps(x, ensure_ascii=False) for x in s_ints[:t])
+            pref = pstr + spref + ",".join(json.dumps(x, ensure_ascii=False) for x in s_ints[:t])[:-1]
             pids = tokenizer.encode(pref, add_special_tokens=False)
             in_t = torch.tensor([pids], dtype=torch.long, device=device)
             with torch.amp.autocast(device_type="cuda", dtype=torch.bfloat16):
@@ -673,7 +673,8 @@ def compute_blendsnips_stop_debiased_poe(
                 logp = F.log_softmax(bm.lm_head(h).float()[0], dim=-1)
             lp_s = float(torch.logsumexp(logp[stop_tids], dim=0).item())
             lp_c = float(torch.logsumexp(logp[cont_tids], dim=0).item())
-            denom = math.log(math.exp(lp_s - max(lp_s, lp_c)) + math.exp(lp_c - max(lp_s, lp_c))) + max(lp_s, lp_c)
+            hi = max(lp_s, lp_c)
+            denom = hi + math.log(math.exp(lp_s - hi) + math.exp(lp_c - hi))
             tot += (lp_c - denom) if t < len(s_ints) else (lp_s - denom)
         return tot
 
@@ -710,8 +711,8 @@ def compute_blendsnips_stop_debiased_poe(
     for r, di, gi in dispute_rows:
         uid = r["id"]
         logits_d = np.asarray(vd_preds[uid]["intent_logits"], dtype=np.float64)
-        dd = score_view_d_intents(logits_d, di, intent_to_idx)
-        dg = score_view_d_intents(logits_d, gi, intent_to_idx)
+        dd = score_view_d_intents(logits_d, intent_to_idx, di)
+        dg = score_view_d_intents(logits_d, intent_to_idx, gi)
         gd = 0.5 * (tf_map[(uid, "D", "D")] + tf_map[(uid, "G", "D")])
         gg = 0.5 * (tf_map[(uid, "D", "G")] + tf_map[(uid, "G", "G")])
         poe2_i[uid] = di if (dd + gd >= dg + gg) else gi
