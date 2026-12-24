@@ -273,8 +273,8 @@ def run_stop_penalty_pareto(
             uid = r["id"]
             pstr = format_slots_first_prompt(tokenizer, r["tokens"])
             slots_canon = factorized_slots_first_target({"tokens": list(r["tokens"]), "slots": list(vg_preds[uid]["slots"]), "intents": []})
-            # Strip ':[]}' -> ends cleanly at ',"intents"' (exact BPE boundary before '":["'!)
-            spref_clean = slots_canon[:-4]
+            # Strip '":[]}' -> ends cleanly at ',"intents' (exact BPE boundary before '":["'!)
+            spref_clean = slots_canon[:-5]
             p_ids = tokenizer.encode(pstr, add_special_tokens=False)
             full_ids = tokenizer.encode(pstr + spref_clean, add_special_tokens=False)
             enc.append((r, full_ids, len(p_ids)))
