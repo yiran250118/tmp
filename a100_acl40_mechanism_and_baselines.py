@@ -88,7 +88,8 @@ class ClosingBracketBiasProcessor(LogitsProcessor):
             idx = buf.rfind(b'"intents":[')
             if idx != -1:
                 tail = buf[idx + len(b'"intents":['):]
-                if b"]" not in tail and tail.count(b'"') >= 2:
+                # Penalize closing bracket once at least one intent string has started (exact unknown-K stop penalty)
+                if b"]" not in tail and len(tail) >= 2:
                     scores[bi, self._close_tensor] += self.beta
         return scores
 
@@ -175,12 +176,14 @@ def measure_delta_stop_groups(
     schema: Dict[str, Any],
     device: torch.device,
 ) -> Dict[str, Any]:
-    """Non-circular 3-group Delta_stop = log P(STOP) - log P(CONT) right after 2nd valid intent."""
+    """Non-circular 3-group Delta_stop = log P(STOP) - log P(CONT) at the EXACT intact BPE boundary
+    immediately after the 2nd intent's final character (where Llama-3 BPE chooses '"]}' vs '","')."""
     base = model.get_base_model() if hasattr(model, "get_base_model") else model
     _ensure_prefix_tables(tokenizer)
     id_bytes = tokenizer._comppoe_id_bytes
-    stop_tids = torch.tensor([tid for tid, b in enumerate(id_bytes) if b.startswith(b"]")], dtype=torch.long, device=device)
-    cont_tids = torch.tensor([tid for tid, b in enumerate(id_bytes) if b.startswith(b",")], dtype=torch.long, device=device)
+    # At exact pre-closing-quote boundary, STOP tokens start with b'"]' and CONT tokens start with b'","'
+    stop_tids = torch.tensor([tid for tid, b in enumerate(id_bytes) if b.startswith(b'"]')], dtype=torch.long, device=device)
+    cont_tids = torch.tensor([tid for tid, b in enumerate(id_bytes) if b.startswith(b'","')], dtype=torch.long, device=device)
     pad_id = tokenizer.pad_token_id
 
     groups: Dict[str, List[Tuple[Dict[str, Any], List[str]]]] = {
@@ -207,7 +210,8 @@ def measure_delta_stop_groups(
             uid = r["id"]
             pstr = format_slots_first_prompt(tokenizer, r["tokens"])
             spref = factorized_slots_first_target({"tokens": list(r["tokens"]), "slots": list(vg_preds[uid]["slots"]), "intents": []})[:-2]
-            pref_full = pstr + spref + ",".join(json.dumps(x, ensure_ascii=False) for x in first2)
+            # Strip ONLY the final closing quote of the 2nd intent so BPE boundary before '"]}' vs '","' is 100% intact!
+            pref_full = pstr + spref + ",".join(json.dumps(x, ensure_ascii=False) for x in first2)[:-1]
             seqs.append(tokenizer.encode(pref_full, add_special_tokens=False))
         for st in range(0, len(seqs), 32):
             ch = seqs[st:st + 32]
@@ -261,16 +265,18 @@ def run_stop_penalty_pareto(
     allowed = set(schema["intents"])
     out: Dict[str, Any] = {}
 
-    # Pre-encode fixed slots prefixes once per split
+    # Pre-encode fixed slots prefixes once per split (end cleanly at ',"intents":' so BPE emits '":["' intact!)
     encoded_splits: Dict[str, List[Tuple[Dict[str, Any], List[int], int]]] = {}
     for sname, (rows, vg_preds) in splits.items():
         enc = []
         for r in rows:
             uid = r["id"]
             pstr = format_slots_first_prompt(tokenizer, r["tokens"])
-            spref = factorized_slots_first_target({"tokens": list(r["tokens"]), "slots": list(vg_preds[uid]["slots"]), "intents": []})[:-2]
+            slots_canon = factorized_slots_first_target({"tokens": list(r["tokens"]), "slots": list(vg_preds[uid]["slots"]), "intents": []})
+            # Strip ':[]}' -> ends cleanly at ',"intents"' (exact BPE boundary before '":["'!)
+            spref_clean = slots_canon[:-4]
             p_ids = tokenizer.encode(pstr, add_special_tokens=False)
-            full_ids = p_ids + tokenizer.encode(spref, add_special_tokens=False)
+            full_ids = tokenizer.encode(pstr + spref_clean, add_special_tokens=False)
             enc.append((r, full_ids, len(p_ids)))
         enc.sort(key=lambda x: len(x[1]), reverse=True)
         encoded_splits[sname] = enc
@@ -561,12 +567,17 @@ def evaluate_intents_first_delta_stop(
                 pass
             greedy[uid] = (preds, raw)
 
-    # Check exact prefix style produced by model (compact vs spaced)
+    # Check exact prefix style produced by model (compact vs spaced) and intact BPE boundary before closing quote!
     sample_raw = next((raw for _, raw in greedy.values() if raw.startswith("{")), "")
     _ensure_prefix_tables(tokenizer)
     id_bytes = tokenizer._comppoe_id_bytes
-    stop_tids = torch.tensor([tid for tid, b in enumerate(id_bytes) if b.startswith(b"]")], dtype=torch.long, device=device)
-    cont_tids = torch.tensor([tid for tid, b in enumerate(id_bytes) if b.startswith(b",")], dtype=torch.long, device=device)
+    is_spaced = '": [' in sample_raw
+    if is_spaced:
+        stop_tids = torch.tensor([tid for tid, b in enumerate(id_bytes) if b.startswith(b'"]')], dtype=torch.long, device=device)
+        cont_tids = torch.tensor([tid for tid, b in enumerate(id_bytes) if b.startswith(b'", "') or b.startswith(b'",')], dtype=torch.long, device=device)
+    else:
+        stop_tids = torch.tensor([tid for tid, b in enumerate(id_bytes) if b.startswith(b'"]')], dtype=torch.long, device=device)
+        cont_tids = torch.tensor([tid for tid, b in enumerate(id_bytes) if b.startswith(b'","')], dtype=torch.long, device=device)
 
     groups: Dict[str, List[Tuple[Dict[str, Any], List[str]]]] = {"k2_correct_stop": [], "k3_premature_stop": [], "k3_correct_continue": []}
     for r in iv_zo_rows:
@@ -583,12 +594,11 @@ def evaluate_intents_first_delta_stop(
     def score_if(items: List[Tuple[Dict[str, Any], List[str]]]) -> List[float]:
         deltas = []
         for r, first2 in items:
-            # Extract exact raw prefix up to end of 2nd intent string!
             _, raw = greedy[r["id"]]
             if '": [' in raw:
-                pstr = fmt_if(r["tokens"]) + '{"intents": [' + ", ".join(json.dumps(x, ensure_ascii=False) for x in first2)
+                pstr = fmt_if(r["tokens"]) + '{"intents": [' + ", ".join(json.dumps(x, ensure_ascii=False) for x in first2)[:-1]
             else:
-                pstr = fmt_if(r["tokens"]) + '{"intents":[' + ",".join(json.dumps(x, ensure_ascii=False) for x in first2)
+                pstr = fmt_if(r["tokens"]) + '{"intents":[' + ",".join(json.dumps(x, ensure_ascii=False) for x in first2)[:-1]
             pids = tokenizer.encode(pstr, add_special_tokens=False)
             in_t = torch.tensor([pids], dtype=torch.long, device=device)
             with torch.amp.autocast(device_type="cuda", dtype=torch.bfloat16):
