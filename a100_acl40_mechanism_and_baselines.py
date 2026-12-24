@@ -258,7 +258,7 @@ def run_stop_penalty_pareto(
     schema: Dict[str, Any],
     device: torch.device,
     supports_ltk: bool,
-    betas: Sequence[float] = (0.0, -1.0, -2.0, -3.0, -4.0, -5.0, -6.0, -8.0),
+    betas: Sequence[float] = (0.0, -2.0, -4.0, -6.0, -8.0, -10.0, -12.0, -14.0),
 ) -> Dict[str, Any]:
     """Batched intent-array decoding with closing-bracket bias beta across ID & OOD splits."""
     pad_id, eos_id = tokenizer.pad_token_id, tokenizer.eos_token_id
