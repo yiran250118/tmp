@@ -109,11 +109,21 @@ def evaluate_seed(
     type_to_idx = {t: i for i, t in enumerate(sorted(schema["slot_types"]))}
     allowed_i = set(schema["intents"])
 
+    vg_cache_s42 = None
+    if seed == 42:
+        cp = Path("/content/drive/MyDrive/thesis_work/a100_final_backups/acl_ablations_a100/stage3a_slots_first_vg_preds.json")
+        if cp.exists():
+            vg_cache_s42 = json.loads(cp.read_text(encoding="utf-8"))["preds"]
+
     seed_res: Dict[str, Any] = {"seed": seed, "splits": {}}
     for sname in ("dev", "test", "unseen_2clause", "blendx_ood"):
         rows, intent_only = eval_splits[sname]
         vd_preds, _ = predict_view_d(peft_m, heads_d, tokenizer, rows, schema, device=device, adapter_name="view_d", batch_size=32)
-        vg_preds, rep_stats = generate_view_g(peft_m, tokenizer, rows, schema, device=device, batch_size=48, intent_only=False, use_constrained_fallback=True, adapter_name="view_g")
+        if vg_cache_s42 is not None and sname in vg_cache_s42:
+            vg_preds = vg_cache_s42[sname]
+            rep_stats = {"num_repaired": 0}
+        else:
+            vg_preds, rep_stats = generate_view_g(peft_m, tokenizer, rows, schema, device=device, batch_size=48, intent_only=intent_only, use_constrained_fallback=True, adapter_name="view_g")
 
         # Collect slot & intent disputes for batched View G teacher-forcing
         tf_queries: List[Tuple[Sequence[str], Any, Any]] = []

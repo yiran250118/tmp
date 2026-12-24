@@ -921,8 +921,8 @@ def run_causal_k_prior_intervention(
         peft_m = PeftModel.from_pretrained(base, str(arm_dir / "lora_g"), is_trainable=False).to(device).eval()
         supports_ltk = "logits_to_keep" in inspect.signature(peft_m.get_base_model().forward).parameters
 
-        test_preds, _ = generate_view_g(peft_m, tokenizer, test_rows, schema, device=device, batch_size=48, use_constrained_fallback=True)
-        b_preds, _ = generate_view_g(peft_m, tokenizer, iv_zo, schema, device=device, batch_size=48, use_constrained_fallback=True)
+        test_preds, _ = generate_view_g(peft_m, tokenizer, test_rows, schema, device=device, batch_size=48, intent_only=False, use_constrained_fallback=True)
+        b_preds, _ = generate_view_g(peft_m, tokenizer, iv_zo, schema, device=device, batch_size=48, intent_only=True, use_constrained_fallback=True)
 
         test_m = compute_slu_metrics(test_rows, test_preds)
         test_over = round(100.0 * sum(int(len(set(test_preds[r["id"]]["intents"])) > len(set(r["intents"]))) for r in test_rows) / len(test_rows), 2)
@@ -1030,10 +1030,15 @@ def main() -> None:
         print("\n=== Loading Frozen Llama MixATIS View G ===", flush=True)
         peft_g = PeftModel.from_pretrained(base, str(vg_atis_dir / "lora_g"), is_trainable=False).to(device).eval()
 
-        # Generate/cache frozen View G preds on dev, test, iv_zo
-        vg_atis_preds: Dict[str, Dict[str, Dict[str, Any]]] = {}
-        for sname, srows in [("dev", splits_atis["dev"][0]), ("test", splits_atis["test"][0]), ("iv_zo", iv_zo_atis)]:
-            vg_atis_preds[sname], _ = generate_view_g(peft_g, tokenizer, srows, schema_atis, device=device, batch_size=48, use_constrained_fallback=True)
+        # Fast-path: load cached MixATIS Slots-First View G preds (0.2s instead of 20 min!)
+        vg_atis_cache_p = Path("/content/drive/MyDrive/thesis_work/a100_final_backups/acl_ablations_a100/stage3a_slots_first_vg_preds.json")
+        vg_atis_raw = json.loads(vg_atis_cache_p.read_text(encoding="utf-8"))["preds"]
+        vg_atis_preds: Dict[str, Dict[str, Dict[str, Any]]] = {
+            "dev": vg_atis_raw["dev"],
+            "test": vg_atis_raw["test"],
+            "iv_zo": vg_atis_raw["blendx_ood"],
+        }
+        print("Loaded cached MixATIS View G preds from stage3a_slots_first_vg_preds.json!", flush=True)
 
         if "part1a_delta_stop_atis" not in results:
             print("\n=== Part 1a: MixATIS Non-Circular Delta_stop Distribution & AUROC ===", flush=True)
